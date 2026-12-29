@@ -46,42 +46,57 @@ export const nav = tab => {
 };
 
 /* ---------- Fila de actividad ---------- */
-function row(S, a, d, fresh) {
+function row(S, a, d, fresh, now = null) {
   const k = key(a.id, d), done = Boolean(S.done[k]);
+  const live = now !== null && !done && a.time && now >= toMin(a.time) && now < toMin(a.time) + a.dur;
   const meta = [a.time && `${a.time}, ${fDur(a.dur)}`, S.cats.find(c => c.id === a.catId)?.name,
     a.steps.length && `${done ? a.steps.length : (S.steps[k] || []).filter(x => a.steps.includes(x)).length}/${a.steps.length} pasos`].filter(Boolean).join(' · ');
   const at = `data-id="${esc(a.id)}" data-d="${d}"`;
   return `<li class="row ${done ? 'done' : ''} ${fresh === k ? 'fresh' : ''}">
     <button class="check" data-a="toggle" ${at} aria-pressed="${done}" aria-label="Completar ${esc(a.title)}"><i>${icon('check')}</i></button>
-    <button class="body" data-a="open" ${at}><span class="t">${esc(a.title)}</span>${meta ? `<span class="m">${esc(meta)}</span>` : ''}</button></li>`;
+    <button class="body" data-a="open" ${at}><span class="t">${esc(a.title)}</span>${meta ? `<span class="m">${live ? '<em class="tag">Ahora</em>' : ''}${esc(meta)}</span>` : ''}</button></li>`;
 }
 
 /* ---------- HOY ---------- */
+export const energyLevel = v => !v ? '' : v < 40 ? 'low' : v < 75 ? 'mid' : 'high';
+export const energyText = v => ({ low: 'Energía baja', mid: 'Energía media', high: 'Energía alta' }[energyLevel(v)] || 'Energía');
+const PARTS = [
+  ['Mañana', a => a.time && a.time < '14:00'],
+  ['Tarde', a => a.time && a.time >= '14:00' && a.time < '20:00'],
+  ['Noche', a => a.time && a.time >= '20:00'],
+  ['Sin hora', a => !a.time]
+];
+
 export function hoy(S, ui) {
   const d = ui.today, all = occurrences(S, d), pr = priorities(S, d), st = dayStats(S, d), en = S.energy[d];
   const isDone = a => S.done[key(a.id, d)];
   const main = pr.map(id => all.find(a => a.id === id)).filter(Boolean);
-  const rest = all.filter(a => !pr.includes(a.id)), todo = rest.filter(a => !isDone(a)), done = rest.filter(isDone);
-  const late = overdue(S, d), light = en && en <= 40 && todo.some(a => a.repeat === 'none');
-  const rows = l => `<ul>${l.map(a => row(S, a, d, ui.fresh)).join('')}</ul>`;
+  const others = all.filter(a => !pr.includes(a.id)), todo = others.filter(a => !isDone(a)), done = others.filter(isDone);
+  const late = overdue(S, d), light = en && en < 40 && todo.some(a => a.repeat === 'none');
+  const rows = l => `<ul>${l.map(a => row(S, a, d, ui.fresh, ui.now)).join('')}</ul>`;
+  const dim = main.length ? 'rest' : ''; // sin prioridades no se atenúa nada
+  const groups = PARTS.map(([name, test]) => [name, todo.filter(test)]).filter(([, l]) => l.length)
+    .map(([name, l]) => `<section class="${dim}"><div class="head"><h2>${name}</h2></div>${rows(l)}</section>`).join('');
   const p = st.pct ?? 0;
-  return `<header class="top"><h1>${fDay(d)}</h1></header>
+  return `<div id="day" data-level="${energyLevel(en)}"><header class="top"><h1>${fDay(d)}</h1></header>
   ${ui.installed ? '' : `<p class="notice"><b>Instálala antes de empezar.</b> En Safari, pulsa Compartir y «Añadir a pantalla de inicio». Los datos que crees aquí no pasan a la app instalada.</p>`}
   <div class="pulse">
     <div><svg class="ring" viewBox="0 0 46 46" aria-hidden="true"><circle class="bg" cx="23" cy="23" r="20"/>
       <circle class="fg ${p === 100 ? 'full' : ''} ${p ? '' : 'zero'}" cx="23" cy="23" r="20" pathLength="100" stroke-dasharray="100" style="stroke-dashoffset:${100 - ui.prevPct}" data-to="${100 - p}"/></svg>
       <span><strong class="num">${pctText(st.pct)}</strong><span class="sub">${st.planned ? `${st.done} de ${st.planned}` : 'Sin actividades'}</span></span></div>
-    <button data-a="energy"><svg class="battery" viewBox="0 0 42 22" aria-hidden="true"><rect x=".75" y=".75" width="36.500" height="20.500" rx="6" fill="none" stroke="#55555a" stroke-width="1.500"/>
-      <rect x="39" y="7" width="2.500" height="8" rx="1.200" fill="#55555a"/><rect x="3.500" y="3.500" width="${31 * (en || 0) / 100}" height="15" rx="3.500" fill="#f5f5f7"/></svg>
-      <span><strong class="num">${en ? `${en}%` : '—'}</strong><span class="sub">Energía</span></span></button>
+    <div><svg class="battery" viewBox="0 0 42 22" aria-hidden="true"><rect x=".75" y=".75" width="36.5" height="20.5" rx="6" fill="none" stroke="#55555a" stroke-width="1.5"/>
+      <rect x="39" y="7" width="2.5" height="8" rx="1.2" fill="#55555a"/><rect id="energy-fill" x="3.5" y="3.5" width="${31 * (en || 0) / 100}" height="15" rx="3.5" fill="#f5f5f7"/></svg>
+      <span><strong class="num" id="energy-out">${en ? `${en}%` : '—'}</strong><span class="sub" id="energy-sub">${energyText(en)}</span></span></div>
+    <input class="nrg" type="range" name="energy" min="1" max="100" value="${en || 50}" style="--v:${en || 50}%" aria-label="Energía de hoy">
   </div>
   ${light ? '<button class="notice" data-a="lighten"><b>Energía baja.</b> Elegir qué pasar a mañana</button>' : ''}
   ${late.length ? `<button class="notice" data-a="late"><b>${late.length} sin completar</b> de días anteriores</button>` : ''}
   ${all.length ? `
-    <section><div class="head"><h2>Prioridades ${main.length}/3</h2>${main.length < 3 && todo.length ? '<button class="link" data-a="pick">Elegir</button>' : ''}</div>${rows(main)}</section>
-    ${todo.length ? `<section><div class="head"><h2>Previstas</h2></div>${rows(todo)}</section>` : ''}
-    ${done.length ? `<section><button class="fold" data-a="fold" aria-expanded="${ui.showDone}">Completadas ${done.length}${icon('right')}</button>${ui.showDone ? rows(done) : ''}</section>` : ''}`
-    : '<p class="empty">No hay nada previsto para hoy.<br><button class="link" data-a="quick">Añadir actividad</button></p>'}`;
+    <section class="prios"><div class="head"><h2>Prioridades ${main.length}/3</h2>${main.length < 3 && todo.length ? '<button class="link" data-a="pick">Elegir</button>' : ''}</div>${rows(main)}</section>
+    ${groups}
+    ${done.length ? `<section><button class="fold" data-a="fold" aria-expanded="${ui.showDone}">Completadas ${done.length}${icon('right')}</button>
+      <div class="fold-box ${ui.showDone ? 'open' : ''}" ${ui.showDone ? '' : 'inert'}><div>${rows(done)}</div></div></section>` : ''}`
+    : '<p class="empty">No hay nada previsto para hoy.<br><button class="link" data-a="quick">Añadir actividad</button></p>'}</div>`;
 }
 
 /* ---------- PLAN ---------- */
